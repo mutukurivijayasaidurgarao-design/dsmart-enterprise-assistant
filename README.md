@@ -395,7 +395,7 @@ Suggested deployment: build the backend container and serve the included static 
 
 ## 12. Tests
 
-From the repository root, after installing the backend requirements:
+From the repository root, after installing the backend development requirements:
 
 ```bash
 cd backend

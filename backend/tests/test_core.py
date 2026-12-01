@@ -6,6 +6,8 @@ from app.services.sql_guard import validate_and_limit_sql, SQLRejected
 
 def test_route_sample_question_types():
     assert choose_route("How many orders did Rahul Sharma place? Count every status.") == "sql"
+    assert choose_route("What is the total revenue from customers in Hyderabad?") == "sql"
+    assert choose_route("How many distinct customers have at least one order with status pending?") == "sql"
     assert choose_route("What is the refund window for a delivered order?") == "documents"
     assert choose_route("A customer received a Laptop Pro 14 forty-five days ago and reports a manufacturing defect. What outcomes do the policies allow, and what must support do?") == "documents"
     assert choose_route("How many Hyderabad customers have pending orders and when must they be dispatched?") == "hybrid"
@@ -35,6 +37,9 @@ def test_select_is_allowed_and_limited():
     "SELECT * FROM customers /* comment */",
     "SELECT * FROM documents",
     "SELECT 18",
+    "SELECT * INTO backup_customers FROM customers",
+    "SELECT * FROM customers FOR UPDATE",
+    "WITH x AS (SELECT * FROM customers) SELECT * FROM x",
 ])
 def test_unsafe_sql_is_rejected(query):
     with pytest.raises(SQLRejected):
