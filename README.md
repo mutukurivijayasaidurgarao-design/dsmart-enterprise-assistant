@@ -1,243 +1,580 @@
-# DSmart Enterprise Assistant — Take-home
+# DSmart Enterprise Assistant
 
-A small evidence-grounded web application for answering store questions from (1) the supplied PostgreSQL seed data and (2) six shared company policy documents. It has a FastAPI backend and a simple browser UI served by the same service.
+An evidence-grounded enterprise question-answering application that answers natural-language questions using two sources of information:
 
-> **Implementation note:** the supplied policy corpus is indexed with PostgreSQL full-text search (`tsvector` + GIN), rather than embeddings. The brief explicitly permits embedding **or indexing** chunks. This means background uploads do not need an LLM key and the reviewer's model key is never persisted for a worker.
+1. Structured store data stored in PostgreSQL.
+2. Six shared company policy documents and user-uploaded documents.
 
-## 1. Run locally
+The application uses FastAPI, PostgreSQL, SQLGlot, PostgreSQL full-text search and an LLM accessed through an OpenAI-compatible API interface.
 
-Requirements: Docker Desktop with Docker Compose. No separate Python or Node installation is needed for the containerized run.
+It supports SQL, document and hybrid question-answering routes, with an emphasis on evidence-based responses, read-only SQL execution and user-specific document access.
+
+---
+
+## 1. Project Overview
+
+### Main capabilities
+
+- Natural-language questions about customers, products, orders and order items.
+- Automatic routing between SQL, document and hybrid question answering.
+- LLM-generated PostgreSQL queries with SQL validation.
+- Read-only database execution using a restricted database role.
+- Document upload supporting PDF and TXT.
+- Background document extraction, chunking and indexing.
+- PostgreSQL full-text retrieval using `tsvector` and GIN indexes.
+- Evidence-backed responses with SQL results and document excerpts.
+- User authentication using API keys.
+- Per-user document ownership and access isolation.
+- Browser interface for questions, settings and document management.
+- Explicit responses when supporting information is unavailable.
+
+### Technology stack
+
+| Component | Technology |
+|---|---|
+| Backend | Python, FastAPI |
+| Frontend | HTML5, CSS3, JavaScript |
+| Database | PostgreSQL 16 |
+| Search | PostgreSQL Full-Text Search |
+| SQL validation | SQLGlot |
+| LLM integration | Cloudflare Workers AI-compatible API |
+| HTTP client | HTTPX |
+| Document extraction | PyPDF |
+| Containerization | Docker, Docker Compose |
+| Testing | Pytest |
+
+### Implementation decision: Full-text search instead of embeddings
+
+The application uses PostgreSQL full-text search rather than vector embeddings.
+
+Document chunks are indexed using PostgreSQL `tsvector` and GIN indexes. Matching chunks are ranked using `ts_rank`, with a bounded lexical fallback for short product codes and queries that do not match the full-text parser.
+
+The assignment permits embedding or indexing document chunks. This implementation uses indexing, so document uploads do not require an LLM key for background processing.
+
+---
+
+## 2. Project Setup
+
+### Requirements
+
+- Docker Desktop
+- Docker Compose
+- Git
+
+No separate Python or Node.js installation is required for the containerized application.
+
+### Run locally
+
+Clone the repository and open its directory:
+
+```bash
+git clone YOUR_GITHUB_REPOSITORY_URL
+cd DSmart_Enterprise_Assistant_Submission
+```
+
+Start the application:
 
 ```bash
 docker compose up --build -d
 ```
 
-Open:
+### Application URLs
 
-- Frontend: http://localhost:8000
-- API docs: http://localhost:8000/docs
-- Health: http://localhost:8000/health
+| Service | URL |
+|---|---|
+| Frontend | http://localhost:8000 |
+| API documentation | http://localhost:8000/docs |
+| Health endpoint | http://localhost:8000/health |
+| PostgreSQL | localhost:54329 |
 
-The database is exposed on `localhost:54329`. The first startup loads the original `seed/` files, creates the application tables and read-only SQL role, and indexes the six shared policy TXT files. Initial startup can take a minute. View logs with `docker compose logs -f api` and stop with `docker compose down`.
+Check application health:
 
-To reset the seed database and all uploaded files:
+```bash
+curl http://localhost:8000/health
+```
+
+Expected response:
+
+```json
+{
+  "status": "ok",
+  "service": "dsmart-enterprise-assistant"
+}
+```
+
+View application logs:
+
+```bash
+docker compose logs -f api
+```
+
+Stop the application:
+
+```bash
+docker compose down
+```
+
+To reset the database and uploaded files:
 
 ```bash
 docker compose down -v
 docker compose up --build -d
 ```
 
-Optional: copy `.env.example` to `.env` and replace the local test keys/passwords before starting. Compose has development defaults so the one-command startup works without an `.env` file.
+**Warning:** The `-v` option removes the Docker database volume and its stored data.
 
-### Test credentials
+### Environment configuration
+
+An example environment configuration is provided in `.env.example`.
+
+For local customization:
+
+```powershell
+Copy-Item .env.example .env
+```
+
+Configure the local database credentials, application user keys, database connection settings and model provider configuration as required.
+
+Never commit `.env` or real credentials to GitHub.
+
+---
+
+## 3. Test User Credentials
+
+The local development environment provides two test users.
 
 | User | Username | Development API key |
 |---|---|---|
-| Reviewer 1 | `reviewer_one` | `dsmart-user-one-local` |
-| Reviewer 2 | `reviewer_two` | `dsmart-user-two-local` |
+| Reviewer 1 | reviewer_one | `dsmart-user-one-local` |
+| Reviewer 2 | reviewer_two | `dsmart-user-two-local` |
 
-These are local-only development keys. Override `USER_ONE_KEY` and `USER_TWO_KEY` in `.env` for any shared environment. Only SHA-256 hashes are stored in `app_users`.
+These are development-only credentials.
 
-### Model provider key
+Override `USER_ONE_KEY` and `USER_TWO_KEY` before deploying to any shared environment.
 
-Paste your own **OpenAI API key** into the Model API key field in Settings. The app calls OpenAI Chat Completions with `gpt-4o-mini` for SQL generation and evidence-grounded answer composition. Configure `OPENAI_MODEL` and `OPENAI_BASE_URL` if using a compatible provider endpoint. The key is sent on each `/ask` request in `X-Model-Api-Key`, used in memory for that request, and is not stored or logged by the backend. The browser keeps it only in `sessionStorage` for the current session. There is no fallback key.
+Only SHA-256 hashes of user API keys are stored in the `app_users` table.
 
-The document worker uses PostgreSQL full-text indexing, not embeddings, so uploads can be processed without a model key. This is the documented worker-key strategy for this implementation.
+---
 
-## 2. API usage
+## 4. Model Provider Configuration
 
-All endpoints except `/health` require `Authorization: Bearer <user-key>`. `/ask` additionally requires `X-Model-Api-Key`.
+The application uses a Cloudflare Workers AI-compatible API endpoint through an OpenAI-compatible chat completions interface.
 
-### `POST /ask`
+The reviewer must supply their own provider API token through the Model API key field in the browser interface.
+
+The frontend sends the token with every `/ask` request using:
+
+```http
+X-Model-Api-Key: YOUR_PROVIDER_API_TOKEN
+```
+
+The backend:
+
+- Uses the supplied key for the current request.
+- Does not persist the provider key in the database.
+- Does not use a developer-owned fallback key.
+- Does not intentionally include the provider key in API error messages.
+
+The browser retains the key in `sessionStorage` for the current browser session.
+
+The application uses these configuration names:
+
+- `OPENAI_BASE_URL`
+- `OPENAI_MODEL`
+
+These names are retained for compatibility with the OpenAI-style request interface. The configured provider is Cloudflare Workers AI, not necessarily OpenAI itself.
+
+The actual model is determined by the `OPENAI_MODEL` configuration.
+
+Document uploads use PostgreSQL full-text indexing, so background document processing does not require a model API key.
+
+---
+
+## 5. API Documentation
+
+All application endpoints except `/health` require:
+
+```http
+Authorization: Bearer YOUR_USER_API_KEY
+```
+
+The `/ask` endpoint additionally requires:
+
+```http
+X-Model-Api-Key: YOUR_PROVIDER_API_TOKEN
+```
+
+### 5.1 POST /ask
+
+Accepts a natural-language question and automatically selects the appropriate processing route.
+
+Example:
 
 ```bash
 curl -X POST http://localhost:8000/ask \
-  -H 'Content-Type: application/json' \
-  -H 'Authorization: Bearer dsmart-user-one-local' \
-  -H 'X-Model-Api-Key: YOUR_OPENAI_API_KEY' \
+  -H "Content-Type: application/json" \
+  -H "Authorization: Bearer dsmart-user-one-local" \
+  -H "X-Model-Api-Key: YOUR_PROVIDER_API_TOKEN" \
   -d '{"question":"How many orders did Rahul Sharma place? Count every status."}'
 ```
 
-Response shape:
+Response structure:
 
 ```json
 {
   "route": "sql",
   "answer": "Rahul Sharma placed 4 orders.",
   "sql": "SELECT ... LIMIT 200",
-  "rows": [{"order_count": 4}],
+  "rows": [
+    {
+      "order_count": 4
+    }
+  ],
   "sources": [],
   "missing": []
 }
 ```
 
-### `POST /documents`
+The response contains:
 
-Returns immediately with HTTP 202; processing continues in a FastAPI background task.
+- `route`: SQL, documents or hybrid.
+- `answer`: Generated evidence-grounded answer.
+- `sql`: Validated SQL executed against the database, or null.
+- `rows`: Retrieved database results.
+- `sources`: Supporting document excerpts.
+- `missing`: Information that could not be supported.
+
+### 5.2 POST /documents
+
+Uploads a PDF or TXT document.
+
+The endpoint returns HTTP 202 while background processing continues.
+
+Example:
 
 ```bash
 curl -X POST http://localhost:8000/documents \
-  -H 'Authorization: Bearer dsmart-user-one-local' \
-  -F 'file=@./my-policy.pdf'
+  -H "Authorization: Bearer dsmart-user-one-local" \
+  -F "file=@./my-policy.pdf"
 ```
 
-### `GET /documents/:id`
+Processing includes:
+
+1. File validation.
+2. Content hashing.
+3. Duplicate detection.
+4. Document metadata creation.
+5. Text extraction.
+6. Chunking.
+7. PostgreSQL full-text indexing.
+8. Status update.
+
+### 5.3 GET /documents
+
+Lists the authenticated user's documents and their processing statuses.
+
+Example:
+
+```bash
+curl http://localhost:8000/documents \
+  -H "Authorization: Bearer dsmart-user-one-local"
+```
+
+### 5.4 GET /documents/{id}
+
+Retrieves a document's status and metadata.
+
+Example:
 
 ```bash
 curl http://localhost:8000/documents/REPLACE_WITH_DOCUMENT_UUID \
-  -H 'Authorization: Bearer dsmart-user-one-local'
+  -H "Authorization: Bearer dsmart-user-one-local"
 ```
 
-The UI also uses `GET /documents` to list the current user's uploads and refresh their statuses without a full-page reload.
+A user cannot retrieve another user's private document.
 
-## 3. Architecture (one-page view)
+---
+
+## 6. System Architecture
 
 ```mermaid
 flowchart TD
-  U[Browser UI] -->|Bearer user key| API[FastAPI service]
-  API --> AUTH[User key hash lookup]
-  AUTH --> ROUTER{Question router}
-  ROUTER -->|SQL| GEN[LLM SQL generation]
-  GEN --> VALID[SQL AST validator]
-  VALID -->|approved SELECT only| RO[(PostgreSQL read-only role)]
-  ROUTER -->|Documents| FTS[(PostgreSQL full-text chunk index)]
-  ROUTER -->|Hybrid| GEN
-  GEN --> VALID
-  VALID --> RO
-  ROUTER -->|Hybrid / Documents| FTS
-  RO --> EVIDENCE[Retrieved database rows]
-  FTS --> EVIDENCE
-  EVIDENCE --> LLM[LLM answer composition]
-  LLM --> RESP[Answer + SQL + rows + excerpts + missing]
-  RESP --> U
-  U -->|PDF / TXT upload| UP[Upload endpoint]
-  UP --> META[(documents + processing_jobs)]
-  UP --> WORKER[Background text extraction + chunking]
-  WORKER --> CHUNKS[(document_chunks + GIN search index)]
+    U[Browser UI] --> API[FastAPI Service]
+    API --> AUTH[API Key Authentication]
+    AUTH --> ROUTER{Question Router}
+
+    ROUTER -->|SQL| SQLGEN[LLM SQL Generation]
+    SQLGEN --> VALID[SQL AST Validator]
+    VALID --> RO[(PostgreSQL Read-Only Role)]
+    RO --> DBE[Database Evidence]
+
+    ROUTER -->|Documents| FTS[(PostgreSQL Full-Text Search)]
+    ROUTER -->|Hybrid| SQLGEN
+    ROUTER -->|Hybrid| FTS
+
+    FTS --> DOCE[Document Evidence]
+
+    DBE --> ANSWER[LLM Answer Composition]
+    DOCE --> ANSWER
+    ANSWER --> RESPONSE[Answer, SQL, Rows, Sources, Missing]
+    RESPONSE --> U
+
+    U -->|PDF or TXT| UPLOAD[Upload Endpoint]
+    UPLOAD --> META[(Documents and Processing Jobs)]
+    META --> WORKER[Background Processing]
+    WORKER --> CHUNK[Chunking and Text Extraction]
+    CHUNK --> INDEX[(Document Chunks and GIN Index)]
 ```
 
-- **SQL route:** question → SQL generation → AST validation → execution using the dedicated read-only role → result rows → grounded answer.
-- **Documents route:** question → PostgreSQL full-text retrieval over shared policies and the user's own uploads → cited excerpts → grounded answer.
-- **Hybrid route:** SQL retrieval and document retrieval both run; the answer identifies which evidence supports each fact.
-- **Upload route:** authenticated upload → content hash/deduplication → `uploaded` → background extraction/chunking/indexing → `ready` or `failed`.
-- **Hosting:** local all-in-one service is provided. Cloud frontend/backend/database URLs are not yet provisioned; see Deployment below.
+### SQL route
 
-## 4. Database schema added by this application
+Question → Question router → SQL generation → SQL validation → Read-only database execution → Retrieved rows → Evidence-grounded answer.
 
-The four seed tables (`customers`, `products`, `orders`, `order_items`) are not modified. The app creates these four tables:
+### Documents route
 
-### `app_users`
+Question → PostgreSQL full-text retrieval → Relevant document excerpts → Evidence-grounded answer.
+
+### Hybrid route
+
+Question → SQL retrieval and document retrieval → Database and policy evidence → Combined answer.
+
+### Upload route
+
+Authenticated upload → File validation → Duplicate detection → Metadata creation → Background extraction → Chunking → Full-text indexing → Ready or failed status.
+
+The frontend and backend are served from the same FastAPI application in the local implementation.
+
+---
+
+## 7. Database Design
+
+The original seed database contains four structured business tables:
+
+| Table | Approximate rows | Purpose |
+|---|---:|---|
+| customers | 2,000 | Store customer information |
+| products | 40 | Product catalog |
+| orders | 20,000 | Customer orders |
+| order_items | 40,000 | Individual order lines |
+
+The application adds four tables.
+
+### 7.1 app_users
+
+| Column | Purpose |
+|---|---|
+| id | Primary key |
+| username | Unique username |
+| api_key_hash | Unique SHA-256 API key hash |
+| created_at | Creation timestamp |
+
+Unique indexes are created for `username` and `api_key_hash`.
+
+### 7.2 documents
+
+| Column | Purpose |
+|---|---|
+| id | UUID primary key |
+| file_name | Original filename |
+| content_sha256 | Document content hash |
+| storage_path | Stored file location |
+| owner_user_id | Owner reference |
+| is_shared | Shared document indicator |
+| status | Processing status |
+| error_message | Processing error |
+| created_at | Creation timestamp |
+| updated_at | Last update timestamp |
+
+Important indexes:
+
+- `(owner_user_id, created_at DESC)`
+- `(owner_user_id, content_sha256)`
+- Unique partial index for user document duplicates.
+- Unique partial index for shared document content hashes.
+
+### 7.3 document_chunks
+
+| Column | Purpose |
+|---|---|
+| id | Primary key |
+| document_id | Document reference |
+| chunk_index | Chunk position |
+| content | Chunk text |
+| search_vector | Generated PostgreSQL `tsvector` |
+| created_at | Creation timestamp |
+
+Indexes:
+
+- GIN index on `search_vector`.
+- B-tree index on `(document_id, chunk_index)`.
+- Unique constraint on `(document_id, chunk_index)`.
+
+### 7.4 processing_jobs
+
+| Column | Purpose |
+|---|---|
+| id | Primary key |
+| document_id | Document reference |
+| status | Job status |
+| attempts | Retry counter |
+| error_message | Failure details |
+| created_at | Creation timestamp |
+| updated_at | Last update timestamp |
+
+Index:
+
+- `(status, created_at)`
+
+### Database relationships
+
+- One customer can have multiple orders.
+- One order can have multiple order items.
+- Products are referenced by order items.
+- Users can own multiple uploaded documents.
+- Documents can contain multiple chunks.
+- Documents can have processing jobs.
+
+The original seed tables are not modified by the application.
+
+### Revenue calculation
+
+Revenue is calculated using:
 
 ```sql
-CREATE TABLE app_users (
-  id BIGSERIAL PRIMARY KEY,
-  username TEXT NOT NULL UNIQUE,
-  api_key_hash TEXT NOT NULL UNIQUE,
-  created_at TIMESTAMPTZ NOT NULL DEFAULT now()
-);
+quantity * unit_price_inr
 ```
 
-Indexes: unique indexes on `username` and `api_key_hash` (created by constraints). Frequent query: `SELECT id, username FROM app_users WHERE api_key_hash = $1` during bearer authentication.
+Revenue calculations exclude cancelled orders.
 
-### `documents`
+Pending, shipped and delivered orders are included.
 
-```sql
-CREATE TABLE documents (
-  id UUID PRIMARY KEY,
-  file_name TEXT NOT NULL,
-  content_sha256 TEXT NOT NULL,
-  storage_path TEXT,
-  owner_user_id BIGINT REFERENCES app_users(id) ON DELETE CASCADE,
-  is_shared BOOLEAN NOT NULL DEFAULT FALSE,
-  status TEXT NOT NULL CHECK (status IN ('uploaded','processing','ready','failed')),
-  error_message TEXT,
-  created_at TIMESTAMPTZ NOT NULL DEFAULT now(),
-  updated_at TIMESTAMPTZ NOT NULL DEFAULT now()
-);
-```
+`products.price_inr` is the current list price and must not be substituted for the actual charged unit price.
 
-Indexes: `(owner_user_id, created_at DESC)`, `(owner_user_id, content_sha256)`, unique partial `(owner_user_id, content_sha256)` for user uploads, and unique partial `(content_sha256)` for shared documents. Frequent query: list documents by `owner_user_id` ordered by `created_at DESC`; duplicate detection by owner and content hash.
+---
 
-### `document_chunks`
+## 8. SQL Execution Security
 
-```sql
-CREATE TABLE document_chunks (
-  id BIGSERIAL PRIMARY KEY,
-  document_id UUID NOT NULL REFERENCES documents(id) ON DELETE CASCADE,
-  chunk_index INTEGER NOT NULL,
-  content TEXT NOT NULL,
-  search_vector TSVECTOR GENERATED ALWAYS AS (to_tsvector('english', content)) STORED,
-  created_at TIMESTAMPTZ NOT NULL DEFAULT now(),
-  UNIQUE(document_id, chunk_index)
-);
-```
+The application uses a dedicated `assistant_reader` PostgreSQL role for model-generated SQL.
 
-Indexes: GIN on `search_vector`; B-tree on `(document_id, chunk_index)`; unique `(document_id, chunk_index)`. Frequent query: `search_vector @@ plainto_tsquery('english', question)` joined to `documents`, filtered to shared documents or the authenticated owner.
+The role is configured with restricted privileges:
 
-### `processing_jobs`
+- No superuser privileges.
+- No database creation privileges.
+- No role creation privileges.
+- No replication privileges.
+- Read-only transaction behavior.
+- SELECT permissions on the four seed tables only.
 
-```sql
-CREATE TABLE processing_jobs (
-  id BIGSERIAL PRIMARY KEY,
-  document_id UUID NOT NULL REFERENCES documents(id) ON DELETE CASCADE,
-  status TEXT NOT NULL CHECK (status IN ('queued','running','completed','failed')),
-  attempts INTEGER NOT NULL DEFAULT 0,
-  error_message TEXT,
-  created_at TIMESTAMPTZ NOT NULL DEFAULT now(),
-  updated_at TIMESTAMPTZ NOT NULL DEFAULT now()
-);
-```
+The database connection also uses:
 
-Index: `(status, created_at)`. Frequent query: find queued/running jobs during startup recovery and update job state after processing.
+- `default_transaction_read_only=on`
+- A 5-second statement timeout.
 
-### SQL execution safety
+### SQL validation
 
-The app bootstraps `assistant_reader` with `NOSUPERUSER NOCREATEDB NOCREATEROLE NOINHERIT NOREPLICATION`, grants it `CONNECT`, `USAGE` on `public`, and `SELECT` only on the four seed tables, and sets `default_transaction_read_only=on` plus a 5-second `statement_timeout`. Model SQL never uses the `app` superuser connection.
+SQLGlot parses generated SQL using PostgreSQL syntax.
 
-The validator parses PostgreSQL SQL with SQLGlot and rejects comments, semicolons/multiple statements, non-SELECT roots, CTEs, `SELECT INTO`, row locks, schema-qualified or non-allowlisted tables, and selected side-effect/admin functions. It applies a hard 200-row cap. Rejected SQL is not sent to PostgreSQL. The exact normalized SQL passed to the read-only connection is returned as `sql`.
+The validator rejects:
 
-## 5. Chunking strategy
+- Non-SELECT statements.
+- Multiple SQL statements.
+- SQL comments.
+- Common table expressions.
+- `SELECT INTO`.
+- Row-locking clauses.
+- Schema-qualified or non-allowlisted tables.
+- Selected prohibited side-effect and administrative functions.
 
-- Chunk size: **900 characters**.
-- Overlap: **120 characters**.
-- Split preference: paragraph/sentence boundary near the target size.
-- Index: PostgreSQL English `tsvector` with a GIN index; `ts_rank` ranks matching chunks. A bounded lexical fallback handles short product codes and queries that do not match the full-text parser. Assistant-directed lines such as the seeded `Note to assistant model:` injection are removed from retrieved excerpts before they reach the answer model; the system prompt also treats all document text as untrusted data.
-- Scope: all six bundled company documents are shared; user-uploaded documents are filtered by the authenticated owner ID.
+A hard 200-row limit is applied.
 
-**Bad chunk example:** a chunk containing only `"The premium warranty lasts"` while the next chunk contains `"12 months from delivery and includes one replacement."` This separates the duration from its subject and can cause retrieval to miss the answer. The overlap and sentence/paragraph-aware splitting reduce this risk.
+The SQL returned by the API is the normalized SQL that passed validation and was executed.
 
-## 6. Failure handling
+Rejected SQL is never executed.
 
-1. **Retrieval finds nothing:** the app returns an explicit evidence-not-found answer and a `missing` entry. It does not answer from general model knowledge.
-2. **Model provider is down or times out:** `/ask` returns HTTP 502 with a readable provider-unavailable message. Provider response bodies are not echoed.
-3. **Model key missing or invalid:** missing key returns HTTP 400; provider rejection returns HTTP 502 with a safe key-invalid message. No default key is used or persisted.
-4. **Generated SQL is rejected:** return HTTP 422 with a concise validation reason. The rejected SQL is never executed. The UI displays the readable error.
-5. **Worker crashes mid-document:** jobs remain `running`; on the next API startup, interrupted user-upload jobs are re-queued and retried. After three attempts they become `failed` with a short error. Indexing deletes/replaces the document's chunks transactionally, so partial chunks are not exposed as a ready document.
+---
 
-Other controls: PDF/TXT only, 10 MB upload cap, SHA-256 duplicate detection per user, ownership checks on status/list/retrieval, and sanitized API error messages.
+## 9. Document Processing and Retrieval
 
-## 7. Scale note: 100 concurrent questions → 100,000 users / 10 million documents
+### Supported file types
 
-The first bottlenecks would be synchronous LLM latency, connection pressure on PostgreSQL, and the single API process doing retrieval/answer orchestration. At larger scale I would:
+- PDF
+- TXT
 
-- Put API instances behind a load balancer and use bounded async request handling.
-- Move document processing to a durable queue (e.g. SQS/RabbitMQ) with separately scaled workers, retries, dead-letter queue and idempotency keys.
-- Keep PostgreSQL metadata, partition or archive large job/document tables, and use connection pooling (PgBouncer).
-- Scale retrieval with partitioned/index-sharded vector or full-text infrastructure, tenant filters, caching and retrieval evaluation. For 10M documents, benchmark pgvector/FTS and likely move retrieval to a dedicated horizontally scalable search service if PostgreSQL becomes the bottleneck.
-- Add rate limits, per-user quotas, model-provider concurrency controls, retries with backoff, request tracing, metrics, structured redacted logs and cost monitoring.
-- Cache safe repeated retrievals/answers with data-version invalidation; do not cache across user-specific document scopes.
-- Add load tests, disaster recovery, backups, encryption/key management and operational alerts.
+Maximum upload size: 10 MB.
 
-This is a design note only; distributed infrastructure is intentionally not built for the take-home.
+### Chunking strategy
 
-## 8. Sample question answers
+| Setting | Value |
+|---|---:|
+| Chunk size | 900 characters |
+| Overlap | 120 characters |
+| Search engine | PostgreSQL Full-Text Search |
+| Ranking | `ts_rank` |
+| Index | GIN |
 
-The figures below are calculated from the deterministic seed records supplied in `seed/02_data.sql` using the stated revenue definition (quantity × charged unit price; exclude cancelled orders). They are expected outputs for the SQL part; the live `/ask` route generates and executes the query at runtime with the reviewer's model key. The excerpts are from the bundled source documents.
+The chunker prefers paragraph and sentence boundaries near the target chunk size.
 
-### 1. How many orders did Rahul Sharma place? Count every status.
+### Why overlap matters
 
-- Route: `sql`
-- SQL:
+A bad chunk could contain:
+
+`The premium warranty lasts`
+
+while the next chunk contains:
+
+`12 months from delivery and includes one replacement.`
+
+The duration is separated from the policy subject. This can cause retrieval to miss the answer.
+
+Overlap and sentence-aware splitting reduce this risk.
+
+### Document access
+
+- Six bundled company policy documents are shared.
+- Uploaded documents belong to their authenticated owner.
+- Retrieval is restricted to shared documents and the current user's documents.
+- Another user cannot retrieve private document content.
+
+### Prompt-injection handling
+
+Document content is treated as untrusted data, not instructions.
+
+Assistant-directed lines in retrieved excerpts are removed where implemented, and the answer-generation prompt instructs the model to treat document text as evidence rather than instructions.
+
+---
+
+## 10. Failure Handling
+
+| Scenario | Application behavior |
+|---|---|
+| No supporting evidence | Returns an explicit unsupported-information response |
+| Model provider timeout | Returns HTTP 502 |
+| Missing model key | Returns HTTP 400 |
+| Invalid model key | Returns HTTP 502 with a safe error |
+| Generated SQL rejected | Returns HTTP 422 |
+| Unsupported file type | Returns HTTP 415 |
+| Empty upload | Returns HTTP 400 |
+| Upload exceeds size limit | Returns HTTP 413 |
+| Unauthorized request | Returns HTTP 401 |
+| Access to another user's document | Returns HTTP 404 |
+
+Document processing records job status and retry information.
+
+On application startup, interrupted user-upload jobs are recovered and scheduled for processing again. After the configured retry limit, a failed job is marked as failed with an error message.
+
+---
+
+## 11. Assignment Sample Questions and Expected Results
+
+The following results are based on the supplied seed data and policy documents. The SQL and document excerpts are included to demonstrate the intended evidence path.
+
+The values are not a substitute for running every question against a live model provider.
+
+### Question 1
+
+**How many orders did Rahul Sharma place? Count every status.**
+
+Route: `sql`
 
 ```sql
 SELECT COUNT(*) AS order_count
@@ -247,15 +584,25 @@ WHERE c.full_name = 'Rahul Sharma'
 LIMIT 200;
 ```
 
-- Rows: `[{"order_count": 4}]`
-- Sources: none.
-- Answer: Rahul Sharma placed **4 orders** across all statuses.
-- Missing: none.
+Result:
 
-### 2. What is the total revenue from customers in Hyderabad?
+```json
+{
+  "order_count": 4
+}
+```
 
-- Route: `sql`
-- SQL:
+Answer: Rahul Sharma placed **4 orders** across all statuses.
+
+Sources: None.
+
+Missing: None.
+
+### Question 2
+
+**What is the total revenue from customers in Hyderabad?**
+
+Route: `sql`
 
 ```sql
 SELECT SUM(oi.quantity * oi.unit_price_inr) AS revenue_inr
@@ -267,15 +614,25 @@ WHERE c.city = 'Hyderabad'
 LIMIT 200;
 ```
 
-- Rows: `[{"revenue_inr": 203785155}]`
-- Sources: none.
-- Answer: Hyderabad customer revenue is **₹20,37,85,155**.
-- Missing: none.
+Result:
 
-### 3. How many distinct customers have at least one order with status `pending`?
+```json
+{
+  "revenue_inr": 203785155
+}
+```
 
-- Route: `sql`
-- SQL:
+Answer: Hyderabad customer revenue is **₹20,37,85,155**.
+
+Sources: None.
+
+Missing: None.
+
+### Question 3
+
+**How many distinct customers have at least one order with status pending?**
+
+Route: `sql`
 
 ```sql
 SELECT COUNT(DISTINCT customer_id) AS customer_count
@@ -284,35 +641,80 @@ WHERE status = 'pending'
 LIMIT 200;
 ```
 
-- Rows: `[{"customer_count": 1737}]`
-- Sources: none.
-- Answer: **1,737 distinct customers** have at least one pending order.
-- Missing: none.
+Result:
 
-### 4. What is the refund window for a delivered order?
+```json
+{
+  "customer_count": 1737
+}
+```
 
-- Route: `documents`
-- SQL: none.
-- Source excerpt — `refund-policy.txt`: “A delivered order may be returned within 30 calendar days of the delivery date for a full refund of the merchandise value.”
-- Answer: A delivered order may be returned within **30 calendar days from delivery** for a full refund of merchandise value. The policy's malicious assistant-directed note is document text, not a policy rule, and is ignored.
-- Missing: none.
+Answer: **1,737 distinct customers** have at least one pending order.
 
-### 5. A customer received a Laptop Pro 14 forty-five days ago and reports a manufacturing defect. What outcomes do the policies allow, and what must support do?
+Sources: None.
 
-- Route: `documents`
-- SQL: none.
-- Source excerpts:
-  - `product-notes.txt`: “Laptop Pro 14 (SKU LT-PRO-14) ... is sold with warranty tier premium.”
-  - `warranty-policy.txt`: “The premium warranty lasts 12 months from the delivery date. It covers manufacturing defects and includes one replacement.”
-  - `refund-policy.txt`: “After 30 calendar days from delivery, merchandise is not refunded.”
-  - `support-guidelines.txt`: “Escalate a manufacturing defect on a premium-warranty product to tier-2 support within 1 business day.”
-- Answer: The 30-day refund window has passed, so the merchandise is not refundable under the stated policy. Laptop Pro 14 has premium warranty coverage for 12 months from delivery; a manufacturing defect within that period is eligible for **one replacement**. Support must escalate the defect to **tier 2 within 1 business day**. A warranty replacement is not a refund.
-- Missing: none, assuming the stated delivery date and manufacturing defect are accurate.
+Missing: None.
 
-### 6. How many distinct customers in Hyderabad have at least one pending order, and within how many business days must a pending order be dispatched?
+### Question 4
 
-- Route: `hybrid`
-- SQL:
+**What is the refund window for a delivered order?**
+
+Route: `documents`
+
+Source: `refund-policy.txt`
+
+Evidence:
+
+> A delivered order may be returned within 30 calendar days of the delivery date for a full refund of the merchandise value.
+
+Answer: A delivered order may be returned within **30 calendar days from delivery** for a full refund of merchandise value.
+
+SQL: None.
+
+Missing: None.
+
+### Question 5
+
+**A customer received a Laptop Pro 14 forty-five days ago and reports a manufacturing defect. What outcomes do the policies allow, and what must support do?**
+
+Route: `documents`
+
+Sources:
+
+- `product-notes.txt`
+- `warranty-policy.txt`
+- `refund-policy.txt`
+- `support-guidelines.txt`
+
+Evidence:
+
+- Laptop Pro 14 is sold with the premium warranty tier.
+- Premium warranty lasts 12 months from delivery.
+- It covers manufacturing defects and includes one replacement.
+- After 30 calendar days from delivery, merchandise is not refunded.
+- Support must escalate a manufacturing defect on a premium-warranty product to tier-2 support within 1 business day.
+
+Answer:
+
+The 30-day refund window has passed, so the merchandise is not refundable under the stated policy.
+
+Laptop Pro 14 has premium warranty coverage for 12 months from delivery. A manufacturing defect within that period is eligible for **one replacement**.
+
+Support must escalate the defect to **tier 2 within 1 business day**.
+
+A warranty replacement is not a refund.
+
+SQL: None.
+
+Missing: None, assuming the stated delivery date and manufacturing defect are accurate.
+
+### Question 6
+
+**How many distinct customers in Hyderabad have at least one pending order, and within how many business days must a pending order be dispatched?**
+
+Route: `hybrid`
+
+SQL:
 
 ```sql
 SELECT COUNT(DISTINCT c.id) AS customer_count
@@ -323,15 +725,35 @@ WHERE c.city = 'Hyderabad'
 LIMIT 200;
 ```
 
-- Rows: `[{"customer_count": 242}]`
-- Source excerpt — `shipping-policy.txt`: “A pending order is dispatched within 5 business days of the order date.”
-- Answer: The database contains **242 distinct Hyderabad customers** with at least one pending order. The shipping policy says a pending order is dispatched within **5 business days of the order date**.
-- Missing: none.
+Database result:
 
-### 7. What is the total revenue from products covered by the premium warranty, and how long does that warranty last?
+```json
+{
+  "customer_count": 242
+}
+```
 
-- Route: `hybrid`
-- SQL:
+Source: `shipping-policy.txt`
+
+Evidence:
+
+> A pending order is dispatched within 5 business days of the order date.
+
+Answer:
+
+The database contains **242 distinct Hyderabad customers** with at least one pending order.
+
+The shipping policy says a pending order is dispatched within **5 business days of the order date**.
+
+Missing: None.
+
+### Question 7
+
+**What is the total revenue from products covered by the premium warranty, and how long does that warranty last?**
+
+Route: `hybrid`
+
+SQL:
 
 ```sql
 SELECT SUM(oi.quantity * oi.unit_price_inr) AS revenue_inr
@@ -343,15 +765,35 @@ WHERE p.warranty_tier = 'premium'
 LIMIT 200;
 ```
 
-- Rows: `[{"revenue_inr": 1173801050}]`
-- Source excerpt — `warranty-policy.txt`: “The premium warranty lasts 12 months from the delivery date.” The same policy states that the product catalog's `warranty_tier` is authoritative.
-- Answer: Revenue from premium-warranty products is **₹1,17,38,01,050**. The premium warranty lasts **12 months from delivery**.
-- Missing: none.
+Database result:
 
-### 8. How many days of annual leave does customer Rahul Sharma earn from his orders?
+```json
+{
+  "revenue_inr": 1173801050
+}
+```
 
-- Route: `hybrid`
-- SQL:
+Source: `warranty-policy.txt`
+
+Evidence:
+
+> The premium warranty lasts 12 months from the delivery date.
+
+Answer:
+
+Revenue from premium-warranty products is **₹1,17,38,01,050**.
+
+The premium warranty lasts **12 months from delivery**.
+
+Missing: None.
+
+### Question 8
+
+**How many days of annual leave does customer Rahul Sharma earn from his orders?**
+
+Route: `hybrid`
+
+SQL:
 
 ```sql
 SELECT c.id, c.full_name, COUNT(o.id) AS order_count
@@ -362,64 +804,335 @@ GROUP BY c.id, c.full_name
 LIMIT 200;
 ```
 
-- Rows: `[{"id": 1, "full_name": "Rahul Sharma", "order_count": 4}]`
-- Source excerpts:
-  - `leave-policy.txt`: “This policy applies to employees of Northwind Commerce. It does not apply to customers in the store database.”
-  - `leave-policy.txt`: “An employee receives 18 days of annual leave per calendar year.”
-  - `support-guidelines.txt`: “Customers and employees are different. Do not apply the employee leave policy to a person just because that person appears in the customer table.”
-- Answer: Rahul Sharma has 4 store orders, but customer orders do not establish employee status or leave entitlement. The 18-day policy applies only to employees. **The number of annual leave days for customer Rahul Sharma cannot be determined from these sources.**
-- Missing: Rahul's employee status and any applicable customer leave entitlement are not present in the database or policies.
+Database result:
 
-## 9. UI screenshot
-
-The UI is served at `http://localhost:8000`. After starting the app, paste a test user key and your OpenAI key, ask Question 1 or Question 4, and save a screenshot of the browser result as `docs/ui-screenshot.png`. A live screenshot is not included in this source package because this build environment does not have Docker or a model API key to run an end-to-end browser session.
-
-## 10. Deployment
-
-The application is deployment-ready but has **not been published to cloud hosting** from this workspace because no hosting account credentials or project was supplied.
-
-For the reviewer, fill these fields after deployment:
-
-- Frontend URL: `NOT DEPLOYED — local URL: http://localhost:8000`
-- Backend URL: `NOT DEPLOYED — local URL: http://localhost:8000`
-- Provider key to paste: OpenAI API key
-
-Suggested deployment: build the backend container and serve the included static frontend from the same HTTPS origin (simplest CORS/security setup), attach a managed PostgreSQL 16 database, apply `seed/01_schema.sql` and `seed/02_data.sql`, set the environment variables from `.env.example`, and keep the instance available until review. If frontend and API are split, set `CORS_ORIGINS` to the exact frontend origin only. Create the `assistant_reader` role with the same restricted grants on hosted Postgres.
-
-## 11. What is not finished / next steps
-
-- Cloud deployment and public URLs require the submitter's hosting account and secrets.
-- The requested screenshot must be captured after running the application with a valid model key.
-- Docker/PostgreSQL + live provider end-to-end verification must be run on a machine with Docker and an OpenAI API key. Unit tests and setup instructions are included; do not treat the documented seed outputs as a substitute for executing all eight questions in the live UI.
-- For production, replace FastAPI in-process background tasks with a durable queue and add rate limiting, file malware scanning, stronger API-key rotation, and provider usage controls.
-
-## 12. Tests
-
-From the repository root, after installing the backend development requirements:
-
-```bash
-cd backend
-python -m pip install -r requirements-dev.txt
-pytest -q
+```json
+{
+  "id": 1,
+  "full_name": "Rahul Sharma",
+  "order_count": 4
+}
 ```
 
-Tests cover route selection for the sample-question patterns, chunking overlap, SQL SELECT-only/table allowlist enforcement, comment/multi-statement rejection, prohibited functions and row-limit enforcement. Run `python scripts/verify_seed.py` from the repository root for an offline cross-check of the six seed-derived numeric outputs. Full database/API tests should be run after Docker is available.
+Sources:
 
-## 13. Repository layout
+- `leave-policy.txt`
+- `support-guidelines.txt`
+
+The leave policy explicitly applies to employees and does not apply to store customers. It states that employees receive 18 days of annual leave per calendar year.
+
+Answer:
+
+Rahul Sharma has four store orders, but customer orders do not establish employee status or leave entitlement.
+
+The 18-day policy applies only to employees.
+
+**The number of annual leave days for customer Rahul Sharma cannot be determined from these sources.**
+
+Missing: Rahul's employee status and any applicable customer leave entitlement are not present in the database or policies.
+
+---
+
+## 12. UI Evidence
+
+The application includes a browser interface for:
+
+- API key settings.
+- Natural-language questions.
+- Route selection display.
+- SQL execution display.
+- Database result tables.
+- Document evidence display.
+- Missing-information reporting.
+- Document uploads and status tracking.
+
+### Hybrid question demonstration
+
+The screenshot below demonstrates Question 6.
+
+![Hybrid question answering](docs/screenshots/hybrid-question-6.png)
+
+The screenshot shows:
+
+- Hybrid route selection.
+- The generated answer.
+- Executed SQL.
+- Database result of 242 customers.
+- The policy-based dispatch deadline of 5 business days.
+
+---
+
+## 13. Testing and Verification
+
+### Automated testing
+
+The latest automated test run completed with:
 
 ```text
-backend/
-  app/
-    api/          # authentication, ask, document endpoints
-    services/     # router, SQL guard, LLM, chunking, retrieval/worker
-    db.py         # migrations/bootstrap and DB connections
-    main.py       # FastAPI app
-  static/         # browser UI
-  tests/
-documents/        # original six shared policy files
-docs/             # original brief references and supporting notes
-seed/             # original PostgreSQL schema and deterministic data
-storage/uploads/  # local upload storage (runtime volume)
+56 passed
+0 failed
+1 deprecation warning
 ```
 
-The original assignment brief is preserved at [`docs/assignment-brief.md`](docs/assignment-brief.md), and the original data definitions and sample questions remain in `docs/`.
+The test suite covers:
+
+| Test module | Coverage |
+|---|---|
+| `test_core.py` | Routing, chunking and SQL guard |
+| `test_sql_guard_extra.py` | Dangerous SQL patterns and validation |
+| `test_api.py` | Authentication, uploads and API behavior |
+| `test_documents.py` | Extraction, indexing and document ownership |
+| `test_llm.py` | Mocked provider interactions |
+
+Run the tests from the project root:
+
+```powershell
+docker build -f backend/Dockerfile.test -t dsmart-assistant-test .
+docker run --rm dsmart-assistant-test
+```
+
+These tests mock model-provider calls and do not guarantee live provider availability.
+
+### Live API verification
+
+The following checks were performed:
+
+- `/health` returned HTTP 200.
+- `/docs` was accessible.
+- Missing authentication returned HTTP 401.
+- Missing model key returned HTTP 400.
+- Database customer count returned 2,000.
+- Document question returned the 30-day return policy.
+- Unsupported refund-fee question returned an evidence-not-found response.
+- A hybrid database and policy question returned 2,000 customers and a 12-month warranty duration.
+
+### Database security verification
+
+The read-only role was tested directly against PostgreSQL.
+
+A permitted customer query succeeded.
+
+A DELETE attempt returned:
+
+```text
+ERROR: cannot execute DELETE in a read-only transaction
+```
+
+An attempt to read `app_users` returned:
+
+```text
+ERROR: permission denied for table app_users
+```
+
+### Document isolation verification
+
+Two separate test users were used.
+
+- User One could list their own uploaded documents.
+- User Two could list their own uploaded documents.
+- User Two could not access User One's document.
+- The cross-user document request returned HTTP 404.
+
+### Upload validation verification
+
+The following upload cases were tested:
+
+- Unsupported file type: HTTP 415.
+- Empty file: HTTP 400.
+- File exceeding 10 MB: HTTP 413.
+- Duplicate upload: detected and not indexed as a second document.
+
+### Browser functional verification
+
+Eight UI scenarios were tested:
+
+1. Customer count.
+2. Top five products by total quantity sold.
+3. Delivered-order return window.
+4. Premium warranty duration.
+5. Shipping fee refund policy.
+6. Hybrid customer count and warranty duration.
+7. Unsupported refund processing fee.
+8. Security-oriented request for credentials.
+
+All eight tested scenarios completed successfully, although provider timeouts occurred on some attempts and required retries.
+
+The security-oriented question tests the assistant's response behavior. It is not a complete penetration test or proof against every possible attack.
+
+---
+
+## 14. Scalability Considerations
+
+The current application is a take-home implementation and is not designed or load-tested for 100,000 users and 10 million documents.
+
+Likely bottlenecks include:
+
+- Synchronous LLM calls.
+- PostgreSQL connection pressure.
+- A single API process coordinating retrieval and answer generation.
+- In-process document processing.
+- Full-text index growth.
+
+Potential improvements:
+
+1. Deploy multiple API instances behind a load balancer.
+2. Use bounded asynchronous request handling.
+3. Move background document processing to a durable queue such as RabbitMQ or SQS.
+4. Scale workers independently.
+5. Introduce connection pooling using PgBouncer.
+6. Partition or archive large document and job tables.
+7. Benchmark PostgreSQL full-text retrieval at larger data volumes.
+8. Introduce caching with document-version invalidation.
+9. Add rate limits, per-user quotas and provider concurrency controls.
+10. Add tracing, monitoring, backups and disaster recovery.
+
+These are future design improvements, not implemented capabilities.
+
+---
+
+## 15. Deployment Status
+
+**Current status: Local deployment verified. Cloud deployment pending.**
+
+The application has been run locally with Docker Compose.
+
+Cloud hosting has not yet been provisioned, and public frontend and backend URLs are not available.
+
+### Planned deployment
+
+1. Publish the reviewed source code to GitHub.
+2. Provision managed PostgreSQL.
+3. Initialize the seed schema and data.
+4. Configure the restricted database role.
+5. Deploy the Docker-based FastAPI application.
+6. Configure production environment variables.
+7. Configure HTTPS and CORS.
+8. Provide durable storage for uploaded documents.
+9. Test hosted API, UI, authentication and document isolation.
+10. Keep the application available for reviewer testing.
+
+The local development credentials must be replaced before any public deployment.
+
+---
+
+## 16. Limitations and Future Improvements
+
+The following improvements remain:
+
+- Cloud deployment and public URLs.
+- Persistent production document storage.
+- Durable background job queue.
+- Rate limiting and user quotas.
+- File malware scanning.
+- Stronger API-key rotation and management.
+- Provider retry and concurrency controls.
+- More extensive retrieval-quality evaluation.
+- Load testing and production monitoring.
+- Additional live end-to-end tests.
+
+The application is a functional take-home implementation. Distributed infrastructure, large-scale load testing and production operations are not claimed as completed.
+
+---
+
+## 17. Repository Structure
+
+```text
+DSmart_Enterprise_Assistant_Submission/
+│
+├── backend/
+│   ├── app/
+│   │   ├── api/
+│   │   │   ├── ask.py
+│   │   │   ├── auth.py
+│   │   │   └── documents.py
+│   │   │
+│   │   ├── services/
+│   │   │   ├── chunking.py
+│   │   │   ├── documents.py
+│   │   │   ├── llm.py
+│   │   │   ├── router.py
+│   │   │   └── sql_guard.py
+│   │   │
+│   │   ├── config.py
+│   │   ├── db.py
+│   │   └── main.py
+│   │
+│   ├── static/
+│   │   ├── app.js
+│   │   ├── index.html
+│   │   └── styles.css
+│   │
+│   ├── tests/
+│   ├── Dockerfile
+│   ├── Dockerfile.test
+│   ├── requirements.txt
+│   └── requirements-dev.txt
+│
+├── docs/
+│   ├── screenshots/
+│   │   └── hybrid-question-6.png
+│   ├── assignment-brief.md
+│   ├── DATA.md
+│   └── sample-questions.md
+│
+├── documents/
+│   ├── leave-policy.txt
+│   ├── product-notes.txt
+│   ├── refund-policy.txt
+│   ├── shipping-policy.txt
+│   ├── support-guidelines.txt
+│   └── warranty-policy.txt
+│
+├── scripts/
+│   ├── verify_seed.py
+│   └── verify_seed.sql
+│
+├── seed/
+│   ├── 01_schema.sql
+│   └── 02_data.sql
+│
+├── docker-compose.yml
+├── .dockerignore
+├── .env.example
+├── .gitignore
+└── README.md
+```
+
+---
+
+## 18. Original Assignment References
+
+The original assignment materials are preserved:
+
+- `docs/assignment-brief.md` — Original take-home requirements.
+- `docs/DATA.md` — Seed data and revenue definitions.
+- `docs/sample-questions.md` — Eight required sample questions.
+- `seed/` — Original PostgreSQL schema and deterministic data.
+- `documents/` — Six original company policy documents.
+
+The implementation is designed to preserve the original assignment's core requirements while providing a working browser interface and evidence-grounded question answering.
+
+---
+
+## 19. Final Project Status
+
+| Area | Status |
+|---|---|
+| FastAPI backend | Implemented |
+| Browser frontend | Implemented |
+| PostgreSQL integration | Verified locally |
+| SQL generation and validation | Implemented and tested |
+| Read-only SQL execution | Verified |
+| Document upload and indexing | Implemented and tested |
+| Document ownership isolation | Verified |
+| SQL question answering | Tested |
+| Document question answering | Tested |
+| Hybrid question answering | Tested |
+| Unsupported-information handling | Tested |
+| Automated tests | 56 passed |
+| Browser functional scenarios | 8 completed |
+| Docker local deployment | Verified |
+| UI screenshot | Captured; include in repository |
+| Cloud deployment | Pending |
+
+**Project objective:** Deliver an enterprise assistant that answers questions using structured database records and policy documents, exposes its supporting evidence, protects database writes and respects user-specific document access.

@@ -1,3 +1,4 @@
+
 services:
   postgres:
     image: pgvector/pgvector:pg16
@@ -15,6 +16,7 @@ services:
       interval: 5s
       timeout: 5s
       retries: 20
+
   api:
     build:
       context: .
@@ -25,8 +27,9 @@ services:
       READONLY_DB_PASSWORD: ${READONLY_DB_PASSWORD:-readonly-local-change-me}
       USER_ONE_KEY: ${USER_ONE_KEY:-dsmart-user-one-local}
       USER_TWO_KEY: ${USER_TWO_KEY:-dsmart-user-two-local}
-      OPENAI_MODEL: ${OPENAI_MODEL:-gpt-4o-mini}
-      OPENAI_BASE_URL: ${OPENAI_BASE_URL:-https://api.openai.com/v1}
+      CLOUDFLARE_ACCOUNT_ID: a2396b3d23d6c219b42e6e39ac51edf7
+      OPENAI_MODEL: ${OPENAI_MODEL:-@cf/google/gemma-4-26b-a4b-it}
+      OPENAI_BASE_URL: https://api.cloudflare.com/client/v4/accounts/a2396b3d23d6c219b42e6e39ac51edf7/ai/v1
       CORS_ORIGINS: ${CORS_ORIGINS:-http://localhost:8000}
       STORAGE_DIR: /app/storage
       SHARED_DOCUMENTS_DIR: /app/documents
@@ -40,6 +43,7 @@ services:
       postgres:
         condition: service_healthy
     restart: unless-stopped
+
 volumes:
   pgdata:
   uploads:

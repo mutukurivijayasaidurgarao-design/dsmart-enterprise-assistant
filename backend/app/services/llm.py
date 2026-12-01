@@ -18,7 +18,7 @@ def _chat(api_key: str, system: str, user: str, temperature: float = 0.0) -> str
         ],
     }
     try:
-        with httpx.Client(timeout=httpx.Timeout(35.0, connect=8.0)) as client:
+        with httpx.Client(timeout=httpx.Timeout(90.0, connect=15.0)) as client:
             response = client.post(
                 f"{OPENAI_BASE_URL}/chat/completions",
                 headers={"Authorization": f"Bearer {api_key.strip()}", "Content-Type": "application/json"},
