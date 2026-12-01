@@ -1,0 +1,39 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+  <title>DSmart Enterprise Assistant</title>
+  <link rel="stylesheet" href="/static/styles.css">
+</head>
+<body>
+  <header class="topbar"><div class="brand"><span class="brand-mark">DS</span><div><strong>DSmart</strong><small>Enterprise Assistant</small></div></div><span class="status-pill"><i></i> Local workspace</span></header>
+  <main class="shell">
+    <section class="hero"><p class="eyebrow">STORE INTELLIGENCE</p><h1>Ask your business data.</h1><p class="muted">Answers grounded in PostgreSQL records and company policy documents.</p></section>
+    <section class="panel settings">
+      <div class="section-heading"><div><h2>Connection settings</h2><p class="muted">Keys stay in this browser session and are sent only with requests.</p></div><span id="keyStatus" class="tag warn">Keys not configured</span></div>
+      <div class="settings-grid"><label>User API key<input id="userKey" type="password" placeholder="Bearer key from README" autocomplete="off"></label><label>Model provider API key<input id="modelKey" type="password" placeholder="Your OpenAI API key" autocomplete="off"></label></div>
+      <div class="actions"><button id="saveKeys" class="button secondary">Save for this session</button><span class="hint">Model key is never stored by the backend.</span></div>
+    </section>
+    <nav class="tabs"><button class="tab active" data-tab="askPane">Ask</button><button class="tab" data-tab="docsPane">My documents</button></nav>
+    <section id="askPane" class="panel tab-panel">
+      <div class="section-heading"><div><h2>Ask a question</h2><p class="muted">The assistant selects SQL, documents, or a hybrid of both.</p></div></div>
+      <textarea id="question" rows="3" placeholder="e.g. How many distinct customers in Hyderabad have pending orders, and when must they be dispatched?"></textarea>
+      <div class="actions"><button id="askButton" class="button primary">Ask assistant <span>→</span></button><span id="askStatus" class="hint"></span></div>
+      <div id="errorBox" class="error hidden" role="alert"></div>
+      <div id="answerCard" class="answer-card hidden">
+        <div class="answer-meta"><span id="routeTag" class="tag"></span><span class="muted">Evidence-backed response</span></div>
+        <h3>Answer</h3><p id="answerText" class="answer-text"></p>
+        <div id="missingSection" class="subsection hidden"><h4>Information not supported</h4><ul id="missingList"></ul></div>
+        <div id="sqlSection" class="subsection hidden"><h4>SQL executed</h4><pre><code id="sqlText"></code></pre><h4>Database rows</h4><div class="table-wrap"><table id="rowsTable"></table></div></div>
+        <div id="sourcesSection" class="subsection hidden"><h4>Retrieved document excerpts</h4><div id="sourcesList"></div></div>
+      </div>
+    </section>
+    <section id="docsPane" class="panel tab-panel hidden">
+      <div class="section-heading"><div><h2>My documents</h2><p class="muted">PDF and TXT files are indexed in the background. Maximum 10 MB.</p></div></div>
+      <div class="upload-row"><input id="fileInput" type="file" accept=".pdf,.txt,application/pdf,text/plain"><button id="uploadButton" class="button primary">Upload document</button></div>
+      <p id="uploadStatus" class="hint"></p><div id="documentsList" class="documents-list"><p class="muted">Enter your user key to load your documents.</p></div>
+    </section>
+    <footer>DSmart take-home implementation · API documentation at <a href="/docs" target="_blank" rel="noreferrer">/docs</a></footer>
+  </main>
+  <script src="/static/app.js"></script>
+</body></html>

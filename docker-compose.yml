@@ -1,0 +1,45 @@
+services:
+  postgres:
+    image: pgvector/pgvector:pg16
+    environment:
+      POSTGRES_USER: app
+      POSTGRES_PASSWORD: app
+      POSTGRES_DB: enterprise
+    ports:
+      - "54329:5432"
+    volumes:
+      - pgdata:/var/lib/postgresql/data
+      - ./seed:/docker-entrypoint-initdb.d:ro
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -h 127.0.0.1 -U app -d enterprise"]
+      interval: 5s
+      timeout: 5s
+      retries: 20
+  api:
+    build:
+      context: .
+      dockerfile: backend/Dockerfile
+    environment:
+      DATABASE_URL: postgresql://app:app@postgres:5432/enterprise
+      READONLY_DB_USER: assistant_reader
+      READONLY_DB_PASSWORD: ${READONLY_DB_PASSWORD:-readonly-local-change-me}
+      USER_ONE_KEY: ${USER_ONE_KEY:-dsmart-user-one-local}
+      USER_TWO_KEY: ${USER_TWO_KEY:-dsmart-user-two-local}
+      OPENAI_MODEL: ${OPENAI_MODEL:-gpt-4o-mini}
+      OPENAI_BASE_URL: ${OPENAI_BASE_URL:-https://api.openai.com/v1}
+      CORS_ORIGINS: ${CORS_ORIGINS:-http://localhost:8000}
+      STORAGE_DIR: /app/storage
+      SHARED_DOCUMENTS_DIR: /app/documents
+      SQL_MAX_ROWS: "200"
+      SQL_TIMEOUT_MS: "5000"
+    ports:
+      - "8000:8000"
+    volumes:
+      - uploads:/app/storage
+    depends_on:
+      postgres:
+        condition: service_healthy
+    restart: unless-stopped
+volumes:
+  pgdata:
+  uploads:
