@@ -146,7 +146,7 @@ The local development environment provides two test users.
 | User | Username | Development API key |
 |---|---|---|
 | Reviewer 1 | reviewer_one | `dsmart-user-one-local` |
-| Reviewer 2 | reviewer_two | `dsmart-user-two-local` |
+| Reviewer 2 | reviewer_two | ` YOUR_PROVIDER_API_TOKEN` |
 
 These are development-only credentials.
 
@@ -195,7 +195,7 @@ Document uploads use PostgreSQL full-text indexing, so background document proce
 All application endpoints except `/health` require:
 
 ```http
-Authorization: Bearer YOUR_USER_API_KEY
+Authorization: Bearer dsmart-user-one-local
 ```
 
 The `/ask` endpoint additionally requires:
