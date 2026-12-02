@@ -65,12 +65,16 @@ def connection(readonly: bool = False):
         conn = psycopg.connect(**conn_options)
 
         try:
-            # Apply restrictions after connecting, not as startup parameters.
+            # Apply restrictions after connecting.
             conn.execute("SET TRANSACTION READ ONLY")
+
+            # SET LOCAL does not support parameter placeholders.
+            # set_config supports parameterized values.
             conn.execute(
-                "SET LOCAL statement_timeout = %s",
+                "SELECT set_config('statement_timeout', %s, true)",
                 (f"{SQL_TIMEOUT_MS}ms",),
             )
+
         except Exception:
             conn.close()
             raise
