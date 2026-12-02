@@ -2,6 +2,8 @@ import socket
 from contextlib import contextmanager
 import hashlib
 import psycopg
+def sha256_text(value: str) -> str:
+    return hashlib.sha256(value.encode("utf-8")).hexdigest()
 from psycopg import sql
 from .config import DATABASE_URL, READONLY_DB_USER, READONLY_DB_PASSWORD, SQL_TIMEOUT_MS
 
