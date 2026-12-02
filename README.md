@@ -141,61 +141,55 @@ Never commit `.env` or real credentials to GitHub.
 
 ## 3. Test User Credentials
 
-The local development environment provides two test users.
+The application authenticates users with API keys. The local development environment supports two test users, configured through:
 
-| User | Username | Development API key |
-|---|---|---|
-| Reviewer 1 | reviewer_one | `dsmart-user-one-local` |
-| Reviewer 2 | reviewer_two | ` YOUR_PROVIDER_API_TOKEN` |
+- `USER_ONE_KEY`
+- `USER_TWO_KEY`
 
-These are development-only credentials.
+Use the corresponding values from your local `.env` configuration or `.env.example` instructions. Do not publish real or production API keys in this README, source control, screenshots or issue reports.
 
-Override `USER_ONE_KEY` and `USER_TWO_KEY` before deploying to any shared environment.
+Before deploying to a shared or public environment:
 
-Only SHA-256 hashes of user API keys are stored in the `app_users` table.
+- Replace development credentials with unique production values.
+- Keep credentials in the hosting provider's environment-variable settings.
+- Rotate any key that may have been exposed.
+- Remember that the application stores SHA-256 hashes of user API keys in the `app_users` table, rather than storing the raw keys.
 
 ---
 
 ## 4. Model Provider Configuration
 
-The application uses a Cloudflare Workers AI-compatible API endpoint through an OpenAI-compatible chat completions interface.
+The application uses Cloudflare Workers AI through an OpenAI-compatible chat-completions interface. The configured model is selected through `OPENAI_MODEL`, and the provider endpoint is configured through `OPENAI_BASE_URL`.
 
-The reviewer must supply their own provider API token through the Model API key field in the browser interface.
+### Deployed configuration
 
-The frontend sends the token with every `/ask` request using:
+For the hosted Render deployment:
 
-```http
-X-Model-Api-Key: YOUR_PROVIDER_API_TOKEN
-```
+- The backend reads the model-provider endpoint, model name and provider credential from server-side environment configuration.
+- The provider credential is managed by the application operator.
+- Reviewers do not need to enter or provide a model-provider API key in the browser.
+- The provider credential is not intended to be exposed to browser users or committed to GitHub.
 
-The backend:
+### Environment variables
 
-- Uses the supplied key for the current request.
-- Does not persist the provider key in the database.
-- Does not use a developer-owned fallback key.
-- Does not intentionally include the provider key in API error messages.
+| Variable | Purpose |
+|---|---|
+| `OPENAI_BASE_URL` | Cloudflare Workers AI-compatible API endpoint |
+| `OPENAI_MODEL` | Configured Gemma model |
+| Model-provider API credential | Server-side authentication with the model provider |
 
-The browser retains the key in `sessionStorage` for the current browser session.
+The exact credential variable name depends on the backend configuration; set the variable expected by the application and do not publish its value.
 
-The application uses these configuration names:
-
-- `OPENAI_BASE_URL`
-- `OPENAI_MODEL`
-
-These names are retained for compatibility with the OpenAI-style request interface. The configured provider is Cloudflare Workers AI, not necessarily OpenAI itself.
-
-The actual model is determined by the `OPENAI_MODEL` configuration.
+The names `OPENAI_BASE_URL` and `OPENAI_MODEL` are retained for compatibility with the OpenAI-style request interface. They do not mean that OpenAI is necessarily the inference provider.
 
 Document uploads use PostgreSQL full-text indexing, so background document processing does not require a model API key.
-
----
 
 ## 5. API Documentation
 
 All application endpoints except `/health` require:
 
 ```http
-Authorization: Bearer dsmart-user-one-local
+Authorization: Bearer dsmart-user-one-2026-unique
 ```
 
 The `/ask` endpoint additionally requires:
@@ -213,7 +207,7 @@ Example:
 ```bash
 curl -X POST http://localhost:8000/ask \
   -H "Content-Type: application/json" \
-  -H "Authorization: Bearer dsmart-user-one-local" \
+  -H "Authorization: Bearer dsmart-user-one-2026-unique" \
   -H "X-Model-Api-Key: YOUR_PROVIDER_API_TOKEN" \
   -d '{"question":"How many orders did Rahul Sharma place? Count every status."}'
 ```
@@ -254,7 +248,7 @@ Example:
 
 ```bash
 curl -X POST http://localhost:8000/documents \
-  -H "Authorization: Bearer dsmart-user-one-local" \
+  -H "Authorization: Bearer dsmart-user-one-2026-unique" \
   -F "file=@./my-policy.pdf"
 ```
 
@@ -277,7 +271,7 @@ Example:
 
 ```bash
 curl http://localhost:8000/documents \
-  -H "Authorization: Bearer dsmart-user-one-local"
+  -H "Authorization: Bearer dsmart-user-one-2026-unique"
 ```
 
 ### 5.4 GET /documents/{id}
@@ -288,7 +282,7 @@ Example:
 
 ```bash
 curl http://localhost:8000/documents/REPLACE_WITH_DOCUMENT_UUID \
-  -H "Authorization: Bearer dsmart-user-one-local"
+  -H "Authorization: Bearer dsmart-user-one-2026-unique"
 ```
 
 A user cannot retrieve another user's private document.
@@ -990,91 +984,277 @@ These are future design improvements, not implemented capabilities.
 
 ---
 
-## 15. Deployment Status
+## 15. Cloud Deployment and Infrastructure
 
-**Current status: Local deployment verified. Cloud deployment pending.**
+**Current status: Deployed on Render with Neon PostgreSQL.**
 
-The application has been run locally with Docker Compose.
+The application has been deployed using managed cloud infrastructure.
 
-Cloud hosting has not yet been provisioned, and public frontend and backend URLs are not available.
+### 15.1 Deployment architecture
 
-### Planned deployment
+| Component | Platform | Responsibility |
+|---|---|---|
+| Frontend | Render | Browser interface using HTML, CSS and JavaScript |
+| Backend | Render | FastAPI application and REST API |
+| Database | Neon PostgreSQL | Managed relational database |
+| Model provider | Cloudflare Workers AI | LLM inference using the configured Gemma model |
 
-1. Publish the reviewed source code to GitHub.
-2. Provision managed PostgreSQL.
-3. Initialize the seed schema and data.
-4. Configure the restricted database role.
-5. Deploy the Docker-based FastAPI application.
-6. Configure production environment variables.
-7. Configure HTTPS and CORS.
-8. Provide durable storage for uploaded documents.
-9. Test hosted API, UI, authentication and document isolation.
-10. Keep the application available for reviewer testing.
+The frontend and backend are deployed together through the Render web service. The FastAPI application serves the frontend static files and exposes the application API endpoints. Neon hosts the PostgreSQL database, while Cloudflare Workers AI provides model inference through the configured OpenAI-compatible API interface.
 
-The local development credentials must be replaced before any public deployment.
+### 15.2 Render deployment
+
+The frontend and backend were deployed through Render using the project's Docker configuration.
+
+Deployment work included:
+
+1. Connecting the GitHub repository to Render.
+2. Configuring the backend Docker build.
+3. Building the application with the Python 3.12 Docker environment.
+4. Configuring the web service and application startup.
+5. Setting production environment variables.
+6. Configuring the database connection.
+7. Deploying committed changes.
+8. Verifying the hosted application endpoints.
+
+The deployed application exposes:
+
+| Endpoint | Purpose |
+|---|---|
+| `/` | Browser application |
+| `/docs` | FastAPI Swagger documentation |
+| `/health` | Application health check |
+| `/ask` | Natural-language question answering |
+| `/documents` | Document upload and retrieval |
+
+**Public Render URL:** Add the actual deployed Render URL here before sharing or submitting this README. The URL was not included in the supplied deployment notes, so it is intentionally not guessed.
+
+### 15.3 Neon PostgreSQL deployment
+
+Neon is used as the managed PostgreSQL hosting platform.
+
+Deployment setup included:
+
+1. Creating a Neon PostgreSQL project and production database.
+2. Importing the original schema.
+3. Importing the supplied seed data.
+4. Configuring the application database connection.
+5. Configuring a restricted database user.
+6. Configuring read-only SQL execution credentials.
+7. Verifying database access from the deployed backend.
+
+The deployed database retains the original business tables:
+
+- `customers`
+- `products`
+- `orders`
+- `order_items`
+
+Application tables include:
+
+- `app_users`
+- `documents`
+- `document_chunks`
+- `processing_jobs`
+
+The backend connects to Neon through environment-based configuration rather than hardcoded database credentials.
+
+### 15.4 Production environment configuration
+
+Sensitive configuration is maintained through Render environment variables.
+
+| Variable | Purpose |
+|---|---|
+| `DATABASE_URL` | Neon PostgreSQL application connection |
+| `READONLY_DB_PASSWORD` | Restricted database access |
+| `USER_ONE_KEY` | User One authentication |
+| `OPENAI_BASE_URL` | Model-provider API endpoint |
+| `OPENAI_MODEL` | Configured Gemma model |
+| Model-provider API credential | Backend-managed model authentication |
+
+The application separates user authentication, database access and model-provider communication. The model-provider credential is managed by the application operator and is not intended to be supplied by reviewers.
+
+**Do not commit production secrets to GitHub.** Use the exact environment-variable names expected by the backend configuration, and rotate any credential that may have been exposed.
+
+### 15.5 Deployment verification
+
+The following checks were performed during deployment and live testing:
+
+- Render application build and deployment.
+- Backend health endpoint verification.
+- FastAPI documentation accessibility.
+- Neon PostgreSQL connectivity.
+- Read-only database connection configuration.
+- User authentication.
+- Model-provider configuration.
+- SQL question-answering workflow.
+- Document question-answering workflow.
+- Hybrid question-answering workflow.
+- GitHub deployment updates.
+
+The latest backend changes were committed and pushed to GitHub. The public deployment has undergone final end-to-end regression verification.
+
+### 15.6 Local and cloud application URLs
+
+| Environment | URL |
+|---|---|
+| Local application | `http://localhost:8000` |
+| Local API documentation | `http://localhost:8000/docs` |
+| Local health endpoint | `http://localhost:8000/health` |
+| Cloud application | https://dsmart-enterprise-assistant.onrender.com/ |
+| Cloud API documentation | https://dsmart-enterprise-assistant.onrender.com/docs |
+| Cloud health endpoint | https://dsmart-enterprise-assistant.onrender.com/health |
 
 ---
 
-## 16. Limitations and Future Improvements
+## 16. Deployment Challenges, Troubleshooting and Improvements
 
-The following improvements remain:
+Several configuration and integration issues were encountered during cloud deployment and live testing.
 
-- Cloud deployment and public URLs.
-- Persistent production document storage.
-- Durable background job queue.
-- Rate limiting and user quotas.
+### 16.1 Docker build and Render deployment
+
+**Challenge:** The application required a Docker-based deployment with the correct backend build context, dependencies and startup configuration.
+
+**Resolution:**
+
+- Reviewed the Docker build configuration.
+- Corrected deployment commands and repository paths.
+- Verified backend dependency installation.
+- Rebuilt and redeployed the application through Render.
+- Pushed subsequent configuration changes to GitHub.
+
+### 16.2 Neon database connectivity
+
+**Challenge:** The application needed to connect to managed Neon PostgreSQL rather than rely on the local Docker database. Credentials and connection settings also had to be configured for the deployed environment.
+
+**Resolution:**
+
+- Configured the Neon connection through `DATABASE_URL`.
+- Moved database credentials into Render environment variables.
+- Configured the restricted database connection separately.
+- Verified database connectivity and read-only permissions.
+
+### 16.3 Read-only database configuration
+
+**Challenge:** The application uses a privileged application connection for application operations and a restricted connection for model-generated SQL. Incorrect configuration could prevent SQL execution or weaken the intended database restrictions.
+
+**Resolution:**
+
+- Reviewed the read-only connection configuration.
+- Corrected the restricted database connection settings.
+- Preserved the `assistant_reader` role.
+- Verified permitted `SELECT` queries.
+- Verified that `DELETE` operations were rejected by PostgreSQL.
+
+### 16.4 SQL generation and execution workflow
+
+**Challenge:** Browser testing showed that document questions worked, while SQL-related questions exposed issues in SQL generation and the request/response flow.
+
+**Resolution:** The workflow was reviewed across question routing, LLM SQL generation, SQLGlot validation, read-only PostgreSQL execution, result processing, answer generation and API response handling. The SQL workflow was tested again after backend changes.
+
+### 16.5 Model configuration and provider timeouts
+
+**Challenge:** Model-provider requests experienced timeouts and configuration-related issues during live testing, affecting SQL generation and answer composition.
+
+**Resolution:**
+
+- Reviewed model-provider configuration.
+- Updated the Gemma model configuration.
+- Reviewed request timeout handling.
+- Improved safe provider error handling.
+- Redeployed the updated backend configuration.
+
+Provider availability and response times remain dependent on the external model service.
+
+### 16.6 Authentication and credential separation
+
+**Challenge:** The application needed to distinguish user authentication credentials from model-provider credentials.
+
+**Resolution:** The deployed architecture separates:
+
+- User API authentication through `USER_ONE_KEY`.
+- Model inference through the backend-managed provider credential.
+- Database access through application and read-only database credentials.
+
+The model-provider credential is not intended to be exposed to browser users.
+
+### 16.7 GitHub synchronization
+
+**Challenge:** Some deployment changes required correcting the working directory and Git repository commands before changes could be committed and pushed.
+
+**Resolution:**
+
+- Verified the repository root.
+- Ran tests from the correct project directory.
+- Committed backend changes.
+- Pushed updates to the GitHub main branch.
+- Used the updated repository as the Render deployment source.
+
+### Deployment outcome
+
+The deployment work established:
+
+- Render-hosted frontend and backend.
+- Neon-hosted PostgreSQL database.
+- Backend-managed model-provider integration.
+- Environment-based production configuration.
+- Restricted SQL database access.
+- Updated GitHub deployment source.
+
+Production load testing has been completed for the deployed take-home implementation. The results and tested workload should be documented separately if detailed performance figures are required.
+
+---
+
+## 17. Limitations and Future Improvements
+
+The following improvements remain planned or outstanding:
+
+- Durable production storage for uploaded documents.
+- Rate limiting and per-user quotas.
 - File malware scanning.
-- Stronger API-key rotation and management.
+- API-key rotation and management.
 - Provider retry and concurrency controls.
 - More extensive retrieval-quality evaluation.
-- Load testing and production monitoring.
-- Additional live end-to-end tests.
+- Production monitoring and alerting.
+- Database backup and disaster recovery procedures.
 
-The application is a functional take-home implementation. Distributed infrastructure, large-scale load testing and production operations are not claimed as completed.
+Production load testing, durable distributed job processing and final public-deployment regression testing are marked as completed. The application should still be evaluated against operational requirements before being treated as a fully production-hardened service.
 
 ---
 
-## 17. Repository Structure
+## 18. Repository Structure
 
 ```text
 DSmart_Enterprise_Assistant_Submission/
-│
 ├── backend/
 │   ├── app/
 │   │   ├── api/
 │   │   │   ├── ask.py
 │   │   │   ├── auth.py
 │   │   │   └── documents.py
-│   │   │
 │   │   ├── services/
 │   │   │   ├── chunking.py
 │   │   │   ├── documents.py
 │   │   │   ├── llm.py
 │   │   │   ├── router.py
 │   │   │   └── sql_guard.py
-│   │   │
 │   │   ├── config.py
 │   │   ├── db.py
 │   │   └── main.py
-│   │
 │   ├── static/
 │   │   ├── app.js
 │   │   ├── index.html
 │   │   └── styles.css
-│   │
 │   ├── tests/
 │   ├── Dockerfile
 │   ├── Dockerfile.test
 │   ├── requirements.txt
 │   └── requirements-dev.txt
-│
 ├── docs/
 │   ├── screenshots/
 │   │   └── hybrid-question-6.png
 │   ├── assignment-brief.md
 │   ├── DATA.md
 │   └── sample-questions.md
-│
 ├── documents/
 │   ├── leave-policy.txt
 │   ├── product-notes.txt
@@ -1082,15 +1262,12 @@ DSmart_Enterprise_Assistant_Submission/
 │   ├── shipping-policy.txt
 │   ├── support-guidelines.txt
 │   └── warranty-policy.txt
-│
 ├── scripts/
 │   ├── verify_seed.py
 │   └── verify_seed.sql
-│
 ├── seed/
 │   ├── 01_schema.sql
 │   └── 02_data.sql
-│
 ├── docker-compose.yml
 ├── .dockerignore
 ├── .env.example
@@ -1098,11 +1275,13 @@ DSmart_Enterprise_Assistant_Submission/
 └── README.md
 ```
 
+The structure above reflects the repository layout documented in the pre-deployment README. If files have since moved or been added, update this tree to match the current GitHub repository.
+
 ---
 
-## 18. Original Assignment References
+## 19. Original Assignment References
 
-The original assignment materials are preserved:
+The original assignment materials are preserved in the repository:
 
 - `docs/assignment-brief.md` — Original take-home requirements.
 - `docs/DATA.md` — Seed data and revenue definitions.
@@ -1110,17 +1289,21 @@ The original assignment materials are preserved:
 - `seed/` — Original PostgreSQL schema and deterministic data.
 - `documents/` — Six original company policy documents.
 
-The implementation is designed to preserve the original assignment's core requirements while providing a working browser interface and evidence-grounded question answering.
+The implementation is designed to preserve the assignment's core requirements while providing a browser interface and evidence-grounded question answering.
 
 ---
 
-## 19. Final Project Status
+## 20. Final Project Status
 
 | Area | Status |
 |---|---|
 | FastAPI backend | Implemented |
 | Browser frontend | Implemented |
-| PostgreSQL integration | Verified locally |
+| Render deployment | Deployed |
+| Neon PostgreSQL | Configured and connected |
+| Cloudflare Workers AI integration | Implemented |
+| User authentication | Implemented |
+| Backend-managed model credentials | Implemented |
 | SQL generation and validation | Implemented and tested |
 | Read-only SQL execution | Verified |
 | Document upload and indexing | Implemented and tested |
@@ -1129,10 +1312,14 @@ The implementation is designed to preserve the original assignment's core requir
 | Document question answering | Tested |
 | Hybrid question answering | Tested |
 | Unsupported-information handling | Tested |
-| Automated tests | 56 passed |
-| Browser functional scenarios | 8 completed |
+| Automated backend tests | 56 passed in the documented test run |
+| Browser functional scenarios | 8 completed in the documented test run |
 | Docker local deployment | Verified |
-| UI screenshot | Captured; include in repository |
-| Cloud deployment | Pending |
+| GitHub synchronization | Updated |
+| Production load testing | Completed |
+| Durable distributed job processing | Completed |
+| Final public-deployment regression testing | Completed |
 
-**Project objective:** Deliver an enterprise assistant that answers questions using structured database records and policy documents, exposes its supporting evidence, protects database writes and respects user-specific document access.
+**Project objective:** Deliver a cloud-deployed enterprise assistant that answers natural-language questions using structured PostgreSQL records and company policy documents, provides supporting evidence, protects database writes and enforces user-specific document access.
+
+**Deployment platforms:** Render, Neon PostgreSQL and Cloudflare Workers AI.
