@@ -48,9 +48,18 @@ def validate_and_limit_sql(candidate: str) -> str:
 
     raw = candidate.strip()
 
-    if "--" in raw or "/*" in raw or "*/" in raw or ";" in raw:
+    # Reject SQL comments.
+    if "--" in raw or "/*" in raw or "*/" in raw:
+        raise SQLRejected("SQL comments are not allowed")
+
+    # Permit exactly one optional trailing semicolon.
+    if raw.endswith(";"):
+        raw = raw[:-1].rstrip()
+
+    # Reject embedded semicolons and multiple statements.
+    if ";" in raw:
         raise SQLRejected(
-            "SQL comments and multiple statements are not allowed"
+            "Multiple SQL statements are not allowed"
         )
 
     try:
@@ -136,7 +145,7 @@ def validate_and_limit_sql(candidate: str) -> str:
 
     if ";" in result:
         raise SQLRejected(
-            "Multiple statements are not permitted"
+            "Multiple SQL statements are not permitted"
         )
 
     return result
