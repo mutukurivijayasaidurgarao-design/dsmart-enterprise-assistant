@@ -26,19 +26,32 @@ def _chat(
             "Model API key is required. Add your provider key in Settings."
         )
 
+   
     payload = {
         "model": OPENAI_MODEL,
         "temperature": temperature,
+        "max_completion_tokens": 512,
+        "chat_template_kwargs": {
+            "enable_thinking": False,
+        },
         "messages": [
             {"role": "system", "content": system},
             {"role": "user", "content": user},
         ],
     }
 
+
     try:
+        
         with httpx.Client(
-            timeout=httpx.Timeout(90.0, connect=15.0)
+            timeout=httpx.Timeout(
+                connect=15.0,
+                read=180.0,
+                write=30.0,
+                pool=15.0,
+            )
         ) as client:
+
             response = client.post(
                 f"{OPENAI_BASE_URL.rstrip('/')}/chat/completions",
                 headers={
