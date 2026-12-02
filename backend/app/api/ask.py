@@ -92,12 +92,13 @@ def ask(
             sources = retrieve_chunks(body.question, user["id"])
 
         try:
-            generated = generate_answer(
-                body.question,
-                route,
-                rows,
-                sources,
-                model_api_key,
+           generated = generate_answer(
+            body.question,
+            route,
+            rows,
+            sources,
+            model_api_key,
+            executed_sql=query,
             )
         except ModelError as exc:
             raise HTTPException(
