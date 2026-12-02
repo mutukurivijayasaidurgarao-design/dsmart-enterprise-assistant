@@ -40,16 +40,66 @@ def _chat(api_key: str, system: str, user: str, temperature: float = 0.0) -> str
     except Exception:
         raise ModelError("The model provider returned an unreadable response.")
 
+
 def generate_sql(question: str, api_key: str) -> str:
-    system = """You generate one safe PostgreSQL SELECT statement for a read-only store assistant.
-Return ONLY SQL, without markdown or explanation. Never use comments, semicolons, CTEs, system catalogs, or functions outside ordinary aggregates/string/date functions. Only these tables exist and are allowed:
+    system = """
+You generate exactly one PostgreSQL SELECT query for a read-only store assistant.
+
+Return SQL only. Do not return Markdown, explanations, comments, or multiple queries.
+
+Allowed tables and columns:
+
 customers(id, full_name, email, city, created_at)
 products(id, sku, name, category, price_inr, warranty_tier)
 orders(id, customer_id, status, ordered_at)
 order_items(id, order_id, product_id, quantity, unit_price_inr)
-Revenue is SUM(order_items.quantity * order_items.unit_price_inr), and MUST exclude orders.status='cancelled'. Pending/shipped/delivered count as revenue. For counts by customer use COUNT(DISTINCT customers.id) when appropriate. Use exact charged unit_price_inr, never products.price_inr for revenue. Use LIMIT 200 for row-returning queries. Count questions should return a single aggregate row. Do not invent columns."""
-    raw = _chat(api_key, system, f"Question: {question}\nReturn one SELECT query only.")
-    return re.sub(r"^```(?:sql)?\s*|\s*```$", "", raw.strip(), flags=re.I).strip()
+
+Allowed relationships:
+orders.customer_id = customers.id
+order_items.order_id = orders.id
+order_items.product_id = products.id
+
+Rules:
+1. Only SELECT statements are allowed.
+2. Never use INSERT, UPDATE, DELETE, DROP, ALTER, CREATE, or TRUNCATE.
+3. Never use CTEs, comments, semicolons, system catalogs, or unknown tables.
+4. Never invent column names.
+5. For revenue, calculate:
+   SUM(order_items.quantity * order_items.unit_price_inr)
+6. Revenue must exclude orders with status = 'cancelled'.
+7. Pending, shipped, and delivered orders count as revenue.
+8. Never use products.price_inr to calculate actual revenue.
+9. Use COUNT(DISTINCT customers.id) when counting customers after joins.
+10. Count questions must return one aggregate row.
+11. Row-returning queries must include LIMIT 200 or less.
+12. Use explicit JOIN conditions.
+13. Use PostgreSQL-compatible syntax.
+"""
+
+    raw = _chat(
+        api_key,
+        system,
+        f"Generate one PostgreSQL SELECT query for this question:\n{question}"
+    )
+
+    raw = raw.strip()
+
+    # Remove an optional Markdown SQL code fence.
+    raw = re.sub(
+        r"\A```(?:sql)?[ \t]*\r?\n?",
+        "",
+        raw,
+        flags=re.IGNORECASE
+    )
+    raw = re.sub(r"\r?\n?```[ \t]*\Z", "", raw)
+
+    raw = raw.strip()
+
+    if not raw:
+        raise ModelError("The model returned an empty SQL query.")
+
+    return raw
+
 
 def generate_answer(question: str, route: str, rows: list, sources: list, api_key: str):
     if not rows and not sources:

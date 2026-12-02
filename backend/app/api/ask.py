@@ -81,12 +81,12 @@ def ask(
 
             try:
                 rows = run_readonly_query(query)
-            except Exception:
+            except Exception as exc:
                 logger.exception("Read-only SQL execution failed")
                 raise HTTPException(
-                    status_code=422,
-                    detail="The validated read-only query could not be executed. Please rephrase the question.",
-                )
+        status_code=500,
+        detail="SQL was generated and validated, but database execution failed. Please check server logs.",
+    ) from exc
 
         if route in ("documents", "hybrid"):
             sources = retrieve_chunks(body.question, user["id"])

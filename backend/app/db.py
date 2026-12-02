@@ -1,11 +1,22 @@
+
 import socket
 from contextlib import contextmanager
 import hashlib
+import os
+
 import psycopg
+from psycopg import sql
+
+from .config import (
+    DATABASE_URL,
+    READONLY_DB_USER,
+    READONLY_DB_PASSWORD,
+    SQL_TIMEOUT_MS,
+)
+
+
 def sha256_text(value: str) -> str:
     return hashlib.sha256(value.encode("utf-8")).hexdigest()
-from psycopg import sql
-from .config import DATABASE_URL, READONLY_DB_USER, READONLY_DB_PASSWORD, SQL_TIMEOUT_MS
 
 
 @contextmanager
@@ -16,7 +27,7 @@ def connection(readonly: bool = False):
         p = urlparse(DATABASE_URL)
         query = parse_qs(p.query)
 
-        # Resolve an IPv4 address instead of allowing IPv6 selection.
+        # Resolve IPv4 explicitly to avoid IPv6 connectivity issues.
         addresses = socket.getaddrinfo(
             p.hostname,
             p.port or 5432,
@@ -38,10 +49,6 @@ def connection(readonly: bool = False):
             "dbname": p.path.lstrip("/"),
             "user": READONLY_DB_USER,
             "password": READONLY_DB_PASSWORD,
-            "options": (
-                f"-c statement_timeout={SQL_TIMEOUT_MS} "
-                "-c default_transaction_read_only=on"
-            ),
         }
 
         for option in (
@@ -57,17 +64,31 @@ def connection(readonly: bool = False):
 
         conn = psycopg.connect(**conn_options)
 
+        try:
+            # Apply restrictions after connecting, not as startup parameters.
+            conn.execute("SET TRANSACTION READ ONLY")
+            conn.execute(
+                "SET LOCAL statement_timeout = %s",
+                (f"{SQL_TIMEOUT_MS}ms",),
+            )
+        except Exception:
+            conn.close()
+            raise
+
     else:
         conn = psycopg.connect(DATABASE_URL)
 
     try:
         yield conn
+
         if not readonly:
             conn.commit()
+
     except Exception:
         if not readonly:
             conn.rollback()
         raise
+
     finally:
         conn.close()
 
@@ -75,7 +96,7 @@ def connection(readonly: bool = False):
 def initialize_database():
     with connection() as conn:
         with conn.cursor() as cur:
-            # The local app role is a superuser only for migrations/bootstrap.
+            # Application tables and indexes.
             ddl_statements = [
                 "CREATE TABLE IF NOT EXISTS app_users (id BIGSERIAL PRIMARY KEY, username TEXT NOT NULL UNIQUE, api_key_hash TEXT NOT NULL UNIQUE, created_at TIMESTAMPTZ NOT NULL DEFAULT now())",
                 "CREATE TABLE IF NOT EXISTS documents (id UUID PRIMARY KEY, file_name TEXT NOT NULL, content_sha256 TEXT NOT NULL, storage_path TEXT, owner_user_id BIGINT REFERENCES app_users(id) ON DELETE CASCADE, is_shared BOOLEAN NOT NULL DEFAULT FALSE, status TEXT NOT NULL CHECK (status IN ('uploaded','processing','ready','failed')), error_message TEXT, created_at TIMESTAMPTZ NOT NULL DEFAULT now(), updated_at TIMESTAMPTZ NOT NULL DEFAULT now())",
@@ -89,9 +110,11 @@ def initialize_database():
                 "CREATE INDEX IF NOT EXISTS document_chunks_document_idx ON document_chunks(document_id, chunk_index)",
                 "CREATE INDEX IF NOT EXISTS processing_jobs_status_idx ON processing_jobs(status, created_at)",
             ]
+
             for statement in ddl_statements:
                 cur.execute(statement)
-            # Create a dedicated login role and grant SELECT on only the four seed tables.
+
+            # Create or update the dedicated read-only database role.
             cur.execute(
                 "SELECT 1 FROM pg_roles WHERE rolname = %s",
                 (READONLY_DB_USER,),
@@ -129,9 +152,9 @@ def initialize_database():
             )
 
             cur.execute(
-                sql.SQL("REVOKE ALL ON ALL TABLES IN SCHEMA public FROM {}").format(
-                    sql.Identifier(READONLY_DB_USER)
-                )
+                sql.SQL(
+                    "REVOKE ALL ON ALL TABLES IN SCHEMA public FROM {}"
+                ).format(sql.Identifier(READONLY_DB_USER))
             )
 
             cur.execute(
@@ -140,6 +163,7 @@ def initialize_database():
                 ).format(sql.Identifier(READONLY_DB_USER))
             )
 
+            # Enforce read-only mode and timeout at the database-role level too.
             cur.execute(
                 sql.SQL(
                     "ALTER ROLE {} SET default_transaction_read_only = on"
@@ -152,21 +176,18 @@ def initialize_database():
                     sql.Literal(f"{SQL_TIMEOUT_MS}ms"),
                 )
             )
+
             users = [
                 (
                     "reviewer_one",
                     sha256_text(
-                        __import__("os").getenv(
-                            "USER_ONE_KEY", "dsmart-user-one-local"
-                        )
+                        os.getenv("USER_ONE_KEY", "dsmart-user-one-local")
                     ),
                 ),
                 (
                     "reviewer_two",
                     sha256_text(
-                        __import__("os").getenv(
-                            "USER_TWO_KEY", "dsmart-user-two-local"
-                        )
+                        os.getenv("USER_TWO_KEY", "dsmart-user-two-local")
                     ),
                 ),
             ]
