@@ -1,4 +1,4 @@
-
+import logging
 from datetime import date, datetime
 from decimal import Decimal
 
@@ -13,7 +13,7 @@ from ..services.sql_guard import validate_and_limit_sql, SQLRejected
 from ..services.documents import retrieve_chunks
 
 router = APIRouter()
-
+logger = logging.getLogger(__name__)
 
 class AskRequest(BaseModel):
     question: str = Field(min_length=3, max_length=1500)
@@ -82,6 +82,7 @@ def ask(
             try:
                 rows = run_readonly_query(query)
             except Exception:
+                logger.exception("Read-only SQL execution failed")
                 raise HTTPException(
                     status_code=422,
                     detail="The validated read-only query could not be executed. Please rephrase the question.",
