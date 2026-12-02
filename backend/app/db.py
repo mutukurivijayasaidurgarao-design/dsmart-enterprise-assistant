@@ -1,28 +1,63 @@
+import socket
 from contextlib import contextmanager
 import hashlib
 import psycopg
 from psycopg import sql
 from .config import DATABASE_URL, READONLY_DB_USER, READONLY_DB_PASSWORD, SQL_TIMEOUT_MS
 
+
 @contextmanager
 def connection(readonly: bool = False):
     if readonly:
-        # Credentials are passed separately; never use the app superuser for model SQL.
         from urllib.parse import urlparse, parse_qs
+
         p = urlparse(DATABASE_URL)
         query = parse_qs(p.query)
+
+        # Resolve an IPv4 address instead of allowing IPv6 selection.
+        addresses = socket.getaddrinfo(
+            p.hostname,
+            p.port or 5432,
+            family=socket.AF_INET,
+            type=socket.SOCK_STREAM,
+        )
+
+        if not addresses:
+            raise RuntimeError(
+                "Neon database hostname has no IPv4 address."
+            )
+
+        ipv4_address = addresses[0][4][0]
+
         conn_options = {
-            "host": p.hostname, "port": p.port or 5432, "dbname": p.path.lstrip("/"),
-            "user": READONLY_DB_USER, "password": READONLY_DB_PASSWORD,
-            "options": f"-c statement_timeout={SQL_TIMEOUT_MS} -c default_transaction_read_only=on",
+            "host": p.hostname,
+            "hostaddr": ipv4_address,
+            "port": p.port or 5432,
+            "dbname": p.path.lstrip("/"),
+            "user": READONLY_DB_USER,
+            "password": READONLY_DB_PASSWORD,
+            "options": (
+                f"-c statement_timeout={SQL_TIMEOUT_MS} "
+                "-c default_transaction_read_only=on"
+            ),
         }
-        # Preserve hosted-database TLS settings from DATABASE_URL when present.
-        for option in ("sslmode", "sslrootcert", "sslcert", "sslkey", "connect_timeout"):
+
+        for option in (
+            "sslmode",
+            "sslrootcert",
+            "sslcert",
+            "sslkey",
+            "connect_timeout",
+            "channel_binding",
+        ):
             if query.get(option):
                 conn_options[option] = query[option][0]
+
         conn = psycopg.connect(**conn_options)
+
     else:
         conn = psycopg.connect(DATABASE_URL)
+
     try:
         yield conn
         if not readonly:
@@ -34,8 +69,6 @@ def connection(readonly: bool = False):
     finally:
         conn.close()
 
-def sha256_text(value: str) -> str:
-    return hashlib.sha256(value.encode("utf-8")).hexdigest()
 
 def initialize_database():
     with connection() as conn:
