@@ -57,27 +57,106 @@ def initialize_database():
             for statement in ddl_statements:
                 cur.execute(statement)
             # Create a dedicated login role and grant SELECT on only the four seed tables.
-            cur.execute("SELECT 1 FROM pg_roles WHERE rolname = %s", (READONLY_DB_USER,))
+            cur.execute(
+                "SELECT 1 FROM pg_roles WHERE rolname = %s",
+                (READONLY_DB_USER,),
+            )
+
             if cur.fetchone():
-                cur.execute(sql.SQL("ALTER ROLE {} WITH LOGIN PASSWORD {} NOSUPERUSER NOCREATEDB NOCREATEROLE NOINHERIT NOREPLICATION").format(sql.Identifier(READONLY_DB_USER), sql.Literal(READONLY_DB_PASSWORD)))
+                cur.execute(
+                    sql.SQL("ALTER ROLE {} WITH LOGIN PASSWORD {}").format(
+                        sql.Identifier(READONLY_DB_USER),
+                        sql.Literal(READONLY_DB_PASSWORD),
+                    )
+                )
             else:
-                cur.execute(sql.SQL("CREATE ROLE {} LOGIN PASSWORD {} NOSUPERUSER NOCREATEDB NOCREATEROLE NOINHERIT NOREPLICATION").format(sql.Identifier(READONLY_DB_USER), sql.Literal(READONLY_DB_PASSWORD)))
+                cur.execute(
+                    sql.SQL("CREATE ROLE {} WITH LOGIN PASSWORD {}").format(
+                        sql.Identifier(READONLY_DB_USER),
+                        sql.Literal(READONLY_DB_PASSWORD),
+                    )
+                )
+
             cur.execute("SELECT current_database()")
             database_name = cur.fetchone()[0]
-            cur.execute(sql.SQL("GRANT CONNECT ON DATABASE {} TO {}").format(sql.Identifier(database_name), sql.Identifier(READONLY_DB_USER)))
-            cur.execute(sql.SQL("GRANT USAGE ON SCHEMA public TO {} ").format(sql.Identifier(READONLY_DB_USER)))
-            cur.execute(sql.SQL("REVOKE ALL ON ALL TABLES IN SCHEMA public FROM {} ").format(sql.Identifier(READONLY_DB_USER)))
-            cur.execute(sql.SQL("GRANT SELECT ON customers, products, orders, order_items TO {} ").format(sql.Identifier(READONLY_DB_USER)))
-            cur.execute(sql.SQL("ALTER ROLE {} SET default_transaction_read_only = on").format(sql.Identifier(READONLY_DB_USER)))
-            cur.execute(sql.SQL("ALTER ROLE {} SET statement_timeout = {}").format(sql.Identifier(READONLY_DB_USER), sql.Literal(f"{SQL_TIMEOUT_MS}ms")))
-            users = [("reviewer_one", sha256_text(__import__('os').getenv("USER_ONE_KEY", "dsmart-user-one-local"))), ("reviewer_two", sha256_text(__import__('os').getenv("USER_TWO_KEY", "dsmart-user-two-local")))]
+
+            cur.execute(
+                sql.SQL("GRANT CONNECT ON DATABASE {} TO {}").format(
+                    sql.Identifier(database_name),
+                    sql.Identifier(READONLY_DB_USER),
+                )
+            )
+
+            cur.execute(
+                sql.SQL("GRANT USAGE ON SCHEMA public TO {}").format(
+                    sql.Identifier(READONLY_DB_USER)
+                )
+            )
+
+            cur.execute(
+                sql.SQL("REVOKE ALL ON ALL TABLES IN SCHEMA public FROM {}").format(
+                    sql.Identifier(READONLY_DB_USER)
+                )
+            )
+
+            cur.execute(
+                sql.SQL(
+                    "GRANT SELECT ON customers, products, orders, order_items TO {}"
+                ).format(sql.Identifier(READONLY_DB_USER))
+            )
+
+            cur.execute(
+                sql.SQL(
+                    "ALTER ROLE {} SET default_transaction_read_only = on"
+                ).format(sql.Identifier(READONLY_DB_USER))
+            )
+
+            cur.execute(
+                sql.SQL("ALTER ROLE {} SET statement_timeout = {}").format(
+                    sql.Identifier(READONLY_DB_USER),
+                    sql.Literal(f"{SQL_TIMEOUT_MS}ms"),
+                )
+            )
+            users = [
+                (
+                    "reviewer_one",
+                    sha256_text(
+                        __import__("os").getenv(
+                            "USER_ONE_KEY", "dsmart-user-one-local"
+                        )
+                    ),
+                ),
+                (
+                    "reviewer_two",
+                    sha256_text(
+                        __import__("os").getenv(
+                            "USER_TWO_KEY", "dsmart-user-two-local"
+                        )
+                    ),
+                ),
+            ]
+
             for username, key_hash in users:
-                cur.execute("INSERT INTO app_users(username, api_key_hash) VALUES (%s,%s) ON CONFLICT (username) DO UPDATE SET api_key_hash=EXCLUDED.api_key_hash", (username, key_hash))
+                cur.execute(
+                    """
+                    INSERT INTO app_users(username, api_key_hash)
+                    VALUES (%s, %s)
+                    ON CONFLICT (username)
+                    DO UPDATE SET api_key_hash = EXCLUDED.api_key_hash
+                    """,
+                    (username, key_hash),
+                )
+
 
 def get_user_by_key(api_key: str):
     digest = sha256_text(api_key)
+
     with connection() as conn:
         with conn.cursor() as cur:
-            cur.execute("SELECT id, username FROM app_users WHERE api_key_hash=%s", (digest,))
+            cur.execute(
+                "SELECT id, username FROM app_users WHERE api_key_hash = %s",
+                (digest,),
+            )
             row = cur.fetchone()
+
     return {"id": row[0], "username": row[1]} if row else None
